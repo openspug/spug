@@ -7,6 +7,7 @@ from paramiko.ecdsakey import ECDSAKey
 from paramiko.ed25519key import Ed25519Key
 from paramiko.dsskey import DSSKey
 from paramiko.ssh_exception import AuthenticationException, SSHException, PasswordRequiredException  # noqa (re-exported)
+from codecs import getincrementaldecoder, utf_8_decode
 from io import StringIO
 from uuid import uuid4
 import time
@@ -142,21 +143,43 @@ class SSH:
         channel = self._get_channel()
         command = self._handle_command(command, environment)
         channel.sendall(command)
-        buf_size, exit_code, line = 4096, -1, ''
+        marker = self.eof + ' '
+        prefixes = '|'.join(re.escape(marker[:i]) for i in range(1, len(marker)))
+        marker_pattern = re.compile(
+            rf'(?<!echo )(?:{re.escape(marker)}(?:(-?[0-9]+)\r?\n|-?[0-9]*\r?\Z)|(?:{prefixes})\Z)'
+        )
+        pending, context, undecoded = '', '', b''
         while True:
-            out = channel.recv(buf_size)
+            out = channel.recv(4096)
+            if out:
+                while channel.recv_ready():
+                    out += channel.recv(4096)
+                data = undecoded + out
+                try:
+                    decoded, consumed = utf_8_decode(data)
+                    undecoded = data[consumed:]
+                except UnicodeDecodeError:
+                    decoder = getincrementaldecoder('gbk')(errors='ignore')
+                    decoded = decoder.decode(data)
+                    undecoded, _ = decoder.getstate()
+                pending += decoded
+            else:
+                pending += self._decode(undecoded)
+
+            match = marker_pattern.search(context + pending + ('' if out else '\n'), len(context))
+            end = match.start() - len(context) if match else len(pending)
+            if match and match[1] is not None:
+                yield int(match[1]), pending[:end]
+                return
             if not out:
-                break
-            while channel.recv_ready():
-                out += channel.recv(buf_size)
-            line = self._decode(out)
-            match = self.regex.search(line)
-            if match:
-                exit_code = int(match.group(1))
-                line = line[:match.start()]
-                break
-            yield exit_code, line
-        yield exit_code, line
+                yield -1, pending
+                return
+            if end and pending[end - 1] == '\r':
+                end -= 1
+            if end:
+                line, pending = pending[:end], pending[end:]
+                context = (context + line)[-len('echo '):]
+                yield -1, line
 
     def _win_exec_command_with_stream(self, command, environment=None):
         self.get_client()
