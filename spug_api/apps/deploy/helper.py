@@ -182,17 +182,18 @@ class NotifyMixin:
     @classmethod
     def send_deploy_notify(cls, req, action=None):
         rst_notify = json.loads(req.deploy.rst_notify)
+        mode = rst_notify.get('mode')
         host_ids = json.loads(req.host_ids) if isinstance(req.host_ids, str) else req.host_ids
-        if rst_notify['mode'] != '0' and rst_notify.get('value'):
+        if mode and mode != '0' and rst_notify.get('value'):
             url = rst_notify['value']
             version = req.version
             hosts = [{'id': x.id, 'name': x.name} for x in Host.objects.filter(id__in=host_ids)]
             host_str = ', '.join(x['name'] for x in hosts[:2])
             if len(hosts) > 2:
                 host_str += f'等{len(hosts)}台主机'
-            if rst_notify['mode'] == '1':
+            if mode == '1':
                 cls._make_dd_notify(url, action, req, version, host_str)
-            elif rst_notify['mode'] == '2':
+            elif mode == '2':
                 data = {
                     'action': action,
                     'req_id': req.id,
@@ -209,9 +210,9 @@ class NotifyMixin:
                     'created_at': human_datetime()
                 }
                 Notification.handle_request(url, data)
-            elif rst_notify['mode'] == '3':
+            elif mode == '3':
                 cls._make_wx_notify(url, action, req, version, host_str)
-            elif rst_notify['mode'] == '4':
+            elif mode == '4':
                 cls._make_fs_notify(url, action, req, version, host_str)
             else:
                 raise NotImplementedError
