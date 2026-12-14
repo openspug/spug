@@ -230,6 +230,8 @@ def handle_data_upload(request):
     file = request.FILES.get('file')
     if not all([token, node_id, file]):
         return HttpResponseBadRequest('参数错误')
+    if any(sep in token or sep in node_id for sep in ('/', '\\', '..')):
+        return HttpResponseBadRequest('参数错误')
 
     file_path = Path(settings.TRANSFER_DIR) / token / node_id / file.name
     file_path.parent.mkdir(parents=True, exist_ok=True)
